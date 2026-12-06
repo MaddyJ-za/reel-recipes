@@ -125,8 +125,24 @@ def submit_otp(code: str):
     _otp["event"].set()
 
 
+def normalise_mobile(raw: str) -> str:
+    """Sixty60 is South African: accept 083 123 4567, 0831234567, 27831234567 or +27831234567, send +27831234567
+    (the same conversion the website does)."""
+    digits = "".join(ch for ch in (raw or "") if ch.isdigit())
+    if digits.startswith("27") and len(digits) == 11:
+        return "+" + digits
+    if digits.startswith("0") and len(digits) == 10:
+        return "+27" + digits[1:]
+    if len(digits) == 9:
+        return "+27" + digits
+    if not digits:
+        return ""
+    raise RuntimeError(f"sixty60_mobile doesn't look like a South African mobile number: {raw!r}")
+
+
 def ensure_login(mobile: str, notify, wait_seconds: int = 300):
     """Log in if needed: request a PIN, then wait for it to be forwarded."""
+    mobile = normalise_mobile(mobile)
     if _worker.submit(_logged_in_safe).result():
         return
     if not mobile:

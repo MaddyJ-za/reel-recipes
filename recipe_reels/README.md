@@ -35,7 +35,7 @@ Only messages containing that word are forwarded, and they stay on your home net
 - model: Claude model (default claude-haiku-5-5, cheapest)
 - delivery_area: your suburb and city, e.g. "Moreleta Park, Pretoria". Stores only show prices once a delivery area is set, and prices are regional.
 - stores: which stores to compare prices at (checkers, pnp; woolworths coming later)
-- sixty60_mobile: your mobile number for Sixty60 (e.g. 0821234567). Leave empty to hide the Sixty60 button.
+- sixty60_mobile: your mobile number for Sixty60, in local or +27 format (e.g. 082 123 4567 or +27821234567). Leave empty to hide the Sixty60 button.
 - pnp_store_code: advanced; the Pick n Pay store used for prices (default WC21)
 
 ## iPhone shortcut
