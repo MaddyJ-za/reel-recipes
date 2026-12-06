@@ -189,6 +189,8 @@ async def handle(request: web.Request):
 def load_recipes():
     out = []
     for f in sorted(RECIPES.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True):
+        if "." in f.stem or f.stem == "price_cache":  # skip price files, only recipes
+            continue
         try:
             out.append({**json.loads(f.read_text()), "slug": f.stem})
         except Exception:
