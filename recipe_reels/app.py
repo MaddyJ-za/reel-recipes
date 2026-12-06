@@ -210,6 +210,7 @@ table.prices{border-collapse:collapse;width:100%;background:#fff;border-radius:8
 .prices th,.prices td{padding:8px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}
 .prices td small{display:block;color:#777;font-size:.8em}.prices .best{background:#e8f5e9}.prices .none{color:#aaa}
 .prices .total td{border-top:2px solid #ccc}.muted{color:#777;font-size:.9em}
+a.btn{display:inline-block;padding:10px 16px;border-radius:8px;background:#e53935;color:#fff;text-decoration:none;font-weight:600}
 .checklist{list-style:none;padding:0}.checklist li{padding:6px 0;border-bottom:1px solid #eee}.checklist small{color:#777}a{color:#0288d1}li{margin:4px 0}"""
 
 
@@ -310,7 +311,14 @@ def sixty60_list(slug: str) -> str:
         total += pk.get("cost", 0)
     if not items:
         return ""
-    return (f"<h2>Sixty60 list</h2><p class=muted>Tap a product to open it in Sixty60 and add it to your cart. "
+    cart = [{"n": x["product"], "q": x.get("qty") or 1} for line in p["lines"] for x in line.get("picks", [])
+            if x.get("store") == "checkers" and x.get("product")]
+    import base64
+    token = base64.urlsafe_b64encode(json.dumps(cart, ensure_ascii=False).encode()).decode().rstrip("=")
+    button = (f'<p><a class=btn href="https://www.checkers.co.za/#reelrecipes={token}" target=_blank rel=noopener>'
+              f'Add all to my Sixty60 cart</a></p><p class=muted>Needs the free Reel Recipes browser script, one-time setup: '
+              f'see the add-on Documentation tab.</p>')
+    return (f"<h2>Sixty60 list</h2>{button}<p class=muted>Tap a product to open it in Sixty60 and add it to your cart. "
             f"Tick items off as you go. About {money(total)}. Or ask Claude to fill your cart from your PC.</p>"
             f"<ul class=checklist>{''.join(items)}</ul>")
 

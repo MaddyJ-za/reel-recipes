@@ -13,10 +13,21 @@ product a shopper would buy (right item, sensible pack size), and shows a price 
 and per basket on the recipe page. A notification tells you the cheapest store. Prices are cached for a day.
 Use "Check prices now" on a recipe to refresh. Woolworths isn't supported yet (its site needs a delivery address first).
 
-## Sixty60 list
-Each recipe page shows a Sixty60 list: the Checkers products Claude picked for the recipe, with prices and a link to
-each product. Tap a link to open it in Sixty60 (the app opens it on a phone that has it) and add it to your cart, and
-tick it off. No Sixty60 login is stored in the add-on. (Sixty60 blocks automated logins, so the add-on doesn't log in.)
+## Sixty60 list and one-click cart
+Each recipe page shows a Sixty60 list: the Checkers products Claude picked, with prices and links.
+**Add all to my Sixty60 cart** opens Sixty60 in your own browser, where you're logged in, and the Reel Recipes browser
+script adds every item to your 60-minute cart. It never checks out or pays. Sixty60 blocks automated logins from
+servers, so this runs in your browser as you.
+
+One-time setup of the browser script:
+- **Desktop (Chrome, Edge, Firefox):** install the free Tampermonkey extension, then open
+  https://raw.githubusercontent.com/MaddyJ-za/reel-recipes/main/sixty60-cart.user.js and click Install.
+- **iPhone/iPad (Safari):** install the free **Userscripts** app from the App Store, enable it under
+  Settings → Apps → Safari → Extensions (allow it on checkers.co.za), then open the link above in Safari and tap the
+  Userscripts icon → Install.
+- Log in to checkers.co.za once in that browser. After that it's one tap from any recipe page.
+
+Open Reel Recipes in the same browser (on your phone: the Home Assistant app opens links in Safari).
 
 ## Options
 - anthropic_api_key: your key from console.anthropic.com
