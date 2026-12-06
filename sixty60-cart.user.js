@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reel Recipes → Sixty60 cart
 // @namespace    https://github.com/MaddyJ-za/reel-recipes
-// @version      1.0.0
+// @version      1.1.0
 // @description  One-click: adds a Reel Recipes ingredient list to your Checkers Sixty60 cart, in your own logged-in browser.
 // @match        https://www.checkers.co.za/*
 // @run-at       document-idle
@@ -49,7 +49,17 @@
   };
   const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
+  const askFirst = () => new Promise((resolve) => {
+    say(`Add these ${items.length} item${items.length > 1 ? "s" : ""} to your Sixty60 cart?<br>• ` +
+        items.map((it) => esc((it.q > 1 ? it.q + " × " : "") + it.n)).join("<br>• ") +
+        `<br><br><button id=rr-yes style="padding:8px 14px;background:#e53935;color:#fff;border:0;border-radius:8px;font-weight:600">Add to cart</button> ` +
+        `<button id=rr-no style="padding:8px 14px;border:1px solid #ccc;background:#fff;border-radius:8px">Cancel</button>`);
+    banner.querySelector("#rr-yes").onclick = () => resolve(true);
+    banner.querySelector("#rr-no").onclick = () => resolve(false);
+  });
+
   (async () => {
+    if (!(await askFirst())) { banner.remove(); return; }
     say("Getting ready…");
     // Wait for the website to load your login, stores and cart.
     let auth, contexts, cart;
@@ -64,7 +74,7 @@
     if (!contexts || !contexts.length || !cart || !cart.id) { say("Couldn't load your Sixty60 stores or cart. Is a delivery address set?"); return; }
     const oneDay = ((ls("[EasyPeasyStore][0][cartStoreState]").data || {}).data || {}).oneDayCart || {};
 
-    const added = [], missing = [], lines = (cart.lineItems || []).map((l) => Object.assign({}, l));
+    const added = [], missing = [], picks = [];
     for (const [idx, it] of items.entries()) {
       say(`Finding ${idx + 1} of ${items.length}: ${esc(it.n)}…`);
       try {
@@ -78,14 +88,12 @@
         const p = products.find((p) => norm(p.displayName || p.name) === want) || products[0];
         if (!p) { missing.push(it.n); continue; }
         const qty = Math.max(1, parseInt(it.q || 1, 10));
-        const existing = lines.find((l) => l.productId === p.id);
-        if (existing) existing.quantity = (existing.quantity || 0) + qty;
-        else lines.push({ id: "", status: "available", price: p.priceWithoutDecimal || Math.round((p.price || 0) * 100),
+        picks.push({ productId: p.id, quantity: qty, line: { id: "", status: "available", price: p.priceWithoutDecimal || Math.round((p.price || 0) * 100),
           priceFactor: p.priceFactor || 100, previousPrice: 0, productId: p.id, product: null, instruction: "", quantity: qty,
           specialInstruction: "", storeId: (p.store && p.store.storeId) || p.storeId || "", replacement: null,
           replacementPreferenceId: "", missionName: "", missionType: "", addToBasketType: "quick_add", serviceOptionId: SVC,
           isStockAvailable: true, requiresOver18: !!p.requiresOver18, isSponsoredProduct: false, deliveryDelayed: false,
-          warning: "", availableForDelivery: true });
+          warning: "", availableForDelivery: true } });
         added.push(`${qty > 1 ? qty + " × " : ""}${p.displayName || p.name}`);
       } catch (e) {
         missing.push(it.n);
@@ -95,11 +103,21 @@
 
     if (!added.length) { say("None of the items were found on Sixty60."); return; }
     say("Adding to your cart…");
+    // Re-read the cart right before saving, so anything changed on the site meanwhile is kept.
+    const state = (ls("[EasyPeasyStore][0][cartStoreState]").data || {}).data || {};
+    const fresh = state.sixtyMinCart && state.sixtyMinCart.id ? state.sixtyMinCart : cart;
+    const oneDayNow = state.oneDayCart || oneDay;
+    const lines = (fresh.lineItems || []).map((l) => Object.assign({}, l));
+    for (const pk of picks) {
+      const existing = lines.find((l) => l.productId === pk.productId);
+      if (existing) existing.quantity = (existing.quantity || 0) + pk.quantity;
+      else lines.push(pk.line);
+    }
     try {
       await post("/api/cart/update-cart", { isNaiveUpdate: false, useV4: false, payload: {
-        carts: [{ id: cart.id, serviceOptionId: SVC, lineItems: lines },
-                { id: oneDay.id || "", serviceOptionId: "one-day-delivery", lineItems: oneDay.lineItems || [] }],
-        deliveryAddressId: cart.deliveryAddressId || "", storeContexts: contexts } });
+        carts: [{ id: fresh.id, serviceOptionId: SVC, lineItems: lines },
+                { id: oneDayNow.id || "", serviceOptionId: "one-day-delivery", lineItems: oneDayNow.lineItems || [] }],
+        deliveryAddressId: fresh.deliveryAddressId || cart.deliveryAddressId || "", storeContexts: contexts } });
     } catch (e) {
       say("Sixty60 didn't accept the cart update (" + esc(e.message) + "). Nothing was changed.");
       return;
