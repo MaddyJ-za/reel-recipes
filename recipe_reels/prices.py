@@ -22,8 +22,19 @@ def search_checkers(term: str, **_) -> list[dict]:
     r = requests.post("https://www.checkers.co.za/api/catalogue/get-products-filter", json=body, headers=UA, timeout=20)
     r.raise_for_status()
     return [{"name": p.get("displayName") or p.get("name"), "price": p.get("discountedPrice") or p.get("price"),
-             "on_special": bool(p.get("isOnPromotion")), "in_stock": not p.get("outOfStock")}
+             "on_special": bool(p.get("isOnPromotion")), "in_stock": not p.get("outOfStock"), "url": checkers_url(p)}
             for p in r.json().get("products", [])]
+
+
+def checkers_url(p: dict) -> str:
+    """Product page link, same pattern as the website (opens in the Sixty60 app on a phone that has it)."""
+    import re
+    name = p.get("displayName") or p.get("name") or ""
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    art = p.get("articleNumber")
+    if art:
+        return f"https://www.checkers.co.za/product/{slug}-{art}{p.get('unitOfMeasure') or 'EA'}"
+    return "https://www.checkers.co.za/search?Search=" + requests.utils.quote(name)
 
 
 def search_pnp(term: str, pnp_store_code: str = "WC21", **_) -> list[dict]:
@@ -126,7 +137,11 @@ def compare(recipe: dict, stores: list[str], claude, model: str, **opts) -> dict
             candidates=json.dumps(found, ensure_ascii=False))}])
     lines = next(b.input for b in msg.content if b.type == "tool_use")["lines"]
     totals = {s: {"total": 0.0, "missing": 0} for s in active}
+    urls = {(s, prod["name"]): prod.get("url") for s in found for prods in found[s].values() for prod in prods}
     for line in lines:
+        for pk in line.get("picks", []):
+            if pk.get("product"):
+                pk["url"] = urls.get((pk.get("store"), pk["product"]))
         prices = {}
         for p in line.get("picks", []):
             s = p.get("store")

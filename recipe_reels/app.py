@@ -4,7 +4,6 @@ from pathlib import Path
 
 import anthropic, requests, yt_dlp
 import prices
-import sixty60
 from aiohttp import web
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -17,8 +16,7 @@ SHOPPING_LIST = os.environ.get("SHOPPING_LIST", "todo.shopping_list")
 MODEL = os.environ.get("CLAUDE_MODEL", "claude-haiku-5-5")
 STORES = json.loads(os.environ.get("STORES") or '["checkers","pnp"]')
 PNP_STORE_CODE = os.environ.get("PNP_STORE_CODE") or "WC21"
-SIXTY60_MOBILE = os.environ.get("SIXTY60_MOBILE", "").strip()
-_cart_lock = __import__("threading").Lock()
+
 RECIPES = Path("/share/recipes")
 RECIPES.mkdir(parents=True, exist_ok=True)
 claude = anthropic.Anthropic()
@@ -169,40 +167,6 @@ def compare_prices(slug: str, notify_result: bool = False):
             notify("Reel Recipes: price check failed", f"{slug}\n\n{e}")
 
 
-def fill_sixty60(slug: str):
-    if not _cart_lock.acquire(blocking=False):
-        return notify("Reel Recipes", "A Sixty60 cart update is already running; try again in a minute.")
-    try:
-        recipe = json.loads((RECIPES / f"{slug}.json").read_text())
-        r = sixty60.fill_cart(recipe, SIXTY60_MOBILE, claude, MODEL, notify)
-        msg = f"Added {len(r['added'])} items (about {money(r['total'])}). Open the Sixty60 app to check the cart and pay.\n\n" + "\n".join(f"- {a}" for a in r["added"])
-        if r["skipped"]:
-            msg += "\n\nSkipped: " + ", ".join(r["skipped"])
-        notify(f"Sixty60 cart: {recipe['title']}", msg)
-    except Exception as e:
-        log.exception("Sixty60 cart failed for %s", slug)
-        notify("Reel Recipes: Sixty60 cart failed", str(e))
-    finally:
-        _cart_lock.release()
-
-
-def pin_from(text: str):
-    m = re.search(r"\b(\d{4,6})\b", text or "")
-    return m.group(1) if m else None
-
-
-async def handle_otp(request: web.Request):
-    """iPhone Shortcut endpoint: forwards the Sixty60 SMS (or just the PIN)."""
-    if not SHARE_TOKEN or request.headers.get("X-Token") != SHARE_TOKEN:
-        return web.json_response({"error": "bad token"}, status=401)
-    body = await request.json() if request.can_read_body else {}
-    pin = pin_from(body.get("code") or body.get("message") or "")
-    if not pin:
-        return web.json_response({"error": "no PIN found"}, status=400)
-    sixty60.submit_otp(pin)
-    return web.json_response({"status": "ok"})
-
-
 INGRESS_IP = "172.30.32.2"  # Home Assistant's ingress proxy
 
 
@@ -245,7 +209,8 @@ button{padding:10px 16px;border:0;border-radius:8px;background:#03a9f4;color:#ff
 table.prices{border-collapse:collapse;width:100%;background:#fff;border-radius:8px;overflow:hidden;font-size:.95em}
 .prices th,.prices td{padding:8px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}
 .prices td small{display:block;color:#777;font-size:.8em}.prices .best{background:#e8f5e9}.prices .none{color:#aaa}
-.prices .total td{border-top:2px solid #ccc}.muted{color:#777;font-size:.9em}a{color:#0288d1}li{margin:4px 0}"""
+.prices .total td{border-top:2px solid #ccc}.muted{color:#777;font-size:.9em}
+.checklist{list-style:none;padding:0}.checklist li{padding:6px 0;border-bottom:1px solid #eee}.checklist small{color:#777}a{color:#0288d1}li{margin:4px 0}"""
 
 
 def page(title: str, body: str) -> web.Response:
@@ -286,7 +251,7 @@ async def ui_recipe(request: web.Request):
     ing = "".join(f"<li>{esc(' '.join(x for x in [i.get('quantity'), i['item']] if x))}{(', ' + esc(i['note'])) if i.get('note') else ''}</li>" for i in r.get("ingredients", []))
     steps = "".join(f"<li>{esc(s)}</li>" for s in r.get("method", []))
     serves = f"<p>Serves {esc(r['servings'])}</p>" if r.get("servings") else ""
-    prices_html = price_table(slug) + sixty60_box(slug, request)
+    prices_html = price_table(slug) + sixty60_list(slug)
     if "checking" in request.query:
         prices_html = "<p class=msg>Checking prices, this takes about 30 seconds. Refresh to see them.</p>" + prices_html
     return page(r.get("title", "Recipe"), f"""<p><a href="../">&larr; All recipes</a></p><h1>{esc(r.get('title'))}</h1>
@@ -325,34 +290,29 @@ def price_table(slug: str) -> str:
 <tr class=total><td>Total</td>{totals}</tr></table><p class=muted>Checked {when}.{note}</p>{button}"""
 
 
-def sixty60_box(slug: str, request) -> str:
-    if not SIXTY60_MOBILE:
-        return "<h2>Sixty60</h2><p class=muted>Add your mobile number as sixty60_mobile in the add-on settings to fill your Sixty60 cart from here.</p>"
-    note = "<p class=msg>Filling your Sixty60 cart. You'll get a notification when it's done.</p>" if "carting" in request.query else ""
-    pin = ""
-    if sixty60.waiting_for_pin():
-        pin = ('<form method=post action="../otp"><input name=code inputmode=numeric placeholder="Sixty60 PIN from your SMS" required>'
-               '<button>Send PIN</button></form>')
-    return (f"<h2>Sixty60</h2>{note}{pin}<form method=post action=\"../cart/{esc(slug)}\"><button>Add ingredients to my Sixty60 cart</button></form>"
-            "<p class=muted>Adds to your cart only. You check and pay in the Sixty60 app.</p>")
-
-
-async def ui_cart(request: web.Request):
-    if request.remote != INGRESS_IP:
-        return web.Response(status=403)
-    slug = request.match_info["slug"]
-    if re.fullmatch(r"[a-z0-9-]+", slug) and (RECIPES / f"{slug}.json").exists():
-        asyncio.get_running_loop().run_in_executor(None, fill_sixty60, slug)
-    raise web.HTTPSeeOther(f"../recipe/{slug}?carting=1")
-
-
-async def ui_otp(request: web.Request):
-    if request.remote != INGRESS_IP:
-        return web.Response(status=403)
-    pin = pin_from((await request.post()).get("code", ""))
-    if pin:
-        sixty60.submit_otp(pin)
-    raise web.HTTPSeeOther(request.headers.get("Referer") or "./")
+def sixty60_list(slug: str) -> str:
+    """Checkers picks as a Sixty60 shopping list with product links (no login needed)."""
+    f = RECIPES / f"{slug}.prices.json"
+    if not f.exists():
+        return ""
+    p = json.loads(f.read_text())
+    if "checkers" not in p.get("stores", []):
+        return ""
+    items, total = [], 0.0
+    for line in p["lines"]:
+        pk = next((x for x in line.get("picks", []) if x.get("store") == "checkers" and x.get("product")), None)
+        if not pk:
+            continue
+        qty = f"{pk.get('qty')} × " if (pk.get("qty") or 1) > 1 else ""
+        name = esc(pk["product"])
+        link = f'<a href="{esc(pk["url"])}" target=_blank rel=noopener>{name}</a>' if pk.get("url") else name
+        items.append(f"<li><label><input type=checkbox> {qty}{link} <small>{money(pk.get('cost', 0))}</small></label></li>")
+        total += pk.get("cost", 0)
+    if not items:
+        return ""
+    return (f"<h2>Sixty60 list</h2><p class=muted>Tap a product to open it in Sixty60 and add it to your cart. "
+            f"Tick items off as you go. About {money(total)}. Or ask Claude to fill your cart from your PC.</p>"
+            f"<ul class=checklist>{''.join(items)}</ul>")
 
 
 async def ui_compare(request: web.Request):
@@ -370,7 +330,4 @@ app.router.add_get("/", ui_home)
 app.router.add_post("/add", ui_add)
 app.router.add_get("/recipe/{slug}", ui_recipe)
 app.router.add_post("/compare/{slug}", ui_compare)
-app.router.add_post("/cart/{slug}", ui_cart)
-app.router.add_post("/otp", ui_otp)
-app.router.add_post("/sixty60-pin", handle_otp)
 web.run_app(app, port=8099)

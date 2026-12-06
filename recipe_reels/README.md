@@ -13,20 +13,10 @@ product a shopper would buy (right item, sensible pack size), and shows a price 
 and per basket on the recipe page. A notification tells you the cheapest store. Prices are cached for a day.
 Use "Check prices now" on a recipe to refresh. Woolworths isn't supported yet (its site needs a delivery address first).
 
-## Sixty60 cart
-On any recipe page, "Add ingredients to my Sixty60 cart" searches Sixty60 for each ingredient at the stores that
-deliver to your address, has Claude pick the right product and pack size, and adds them to your Sixty60 cart.
-Nothing is ever checked out or paid: you review the cart and pay in the Sixty60 app.
-
-The add-on runs its own small browser on your Home Assistant machine and logs in with your mobile number.
-When Sixty60 needs a new login, it texts you a PIN. Either type it on the recipe page, or let your iPhone forward it:
-
-1. Shortcuts app → Automation → + → **Message**.
-2. Message contains: `Sixty60` (or the word that appears in the PIN text). Choose **Run Immediately**.
-3. Action **Get Contents of URL**: URL `http://<your Home Assistant IP>:8099/sixty60-pin`, Method POST,
-   Header `X-Token` = your share_token, Request Body JSON with key `message` = Shortcut Input (Message content).
-
-Only messages containing that word are forwarded, and they stay on your home network.
+## Sixty60 list
+Each recipe page shows a Sixty60 list: the Checkers products Claude picked for the recipe, with prices and a link to
+each product. Tap a link to open it in Sixty60 (the app opens it on a phone that has it) and add it to your cart, and
+tick it off. No Sixty60 login is stored in the add-on. (Sixty60 blocks automated logins, so the add-on doesn't log in.)
 
 ## Options
 - anthropic_api_key: your key from console.anthropic.com
@@ -35,7 +25,6 @@ Only messages containing that word are forwarded, and they stay on your home net
 - model: Claude model (default claude-haiku-5-5, cheapest)
 - delivery_area: your suburb and city, e.g. "Moreleta Park, Pretoria". Stores only show prices once a delivery area is set, and prices are regional.
 - stores: which stores to compare prices at (checkers, pnp; woolworths coming later)
-- sixty60_mobile: your mobile number for Sixty60, in local or +27 format (e.g. 082 123 4567 or +27821234567). Leave empty to hide the Sixty60 button.
 - pnp_store_code: advanced; the Pick n Pay store used for prices (default WC21)
 
 ## iPhone shortcut
@@ -52,3 +41,4 @@ In Instagram: Share → More → Add to Recipes. Works on home Wi-Fi.
 ## If Instagram blocks it
 Export Instagram cookies from your browser (a "Get cookies.txt" extension) and save them as
 /share/recipes/instagram_cookies.txt.
+
