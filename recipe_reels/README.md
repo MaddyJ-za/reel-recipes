@@ -13,6 +13,21 @@ product a shopper would buy (right item, sensible pack size), and shows a price 
 and per basket on the recipe page. A notification tells you the cheapest store. Prices are cached for a day.
 Use "Check prices now" on a recipe to refresh. Woolworths isn't supported yet (its site needs a delivery address first).
 
+## Sixty60 cart
+On any recipe page, "Add ingredients to my Sixty60 cart" searches Sixty60 for each ingredient at the stores that
+deliver to your address, has Claude pick the right product and pack size, and adds them to your Sixty60 cart.
+Nothing is ever checked out or paid: you review the cart and pay in the Sixty60 app.
+
+The add-on runs its own small browser on your Home Assistant machine and logs in with your mobile number.
+When Sixty60 needs a new login, it texts you a PIN. Either type it on the recipe page, or let your iPhone forward it:
+
+1. Shortcuts app → Automation → + → **Message**.
+2. Message contains: `Sixty60` (or the word that appears in the PIN text). Choose **Run Immediately**.
+3. Action **Get Contents of URL**: URL `http://<your Home Assistant IP>:8099/sixty60-pin`, Method POST,
+   Header `X-Token` = your share_token, Request Body JSON with key `message` = Shortcut Input (Message content).
+
+Only messages containing that word are forwarded, and they stay on your home network.
+
 ## Options
 - anthropic_api_key: your key from console.anthropic.com
 - share_token: any long random password; the iPhone shortcut sends it so nobody else on your Wi-Fi can post links
@@ -20,13 +35,14 @@ Use "Check prices now" on a recipe to refresh. Woolworths isn't supported yet (i
 - model: Claude model (default claude-haiku-5-5, cheapest)
 - delivery_area: your suburb and city, e.g. "Moreleta Park, Pretoria". Stores only show prices once a delivery area is set, and prices are regional.
 - stores: which stores to compare prices at (checkers, pnp; woolworths coming later)
+- sixty60_mobile: your mobile number for Sixty60 (e.g. 0821234567). Leave empty to hide the Sixty60 button.
 - pnp_store_code: advanced; the Pick n Pay store used for prices (default WC21)
 
 ## iPhone shortcut
 1. Shortcuts app → + → name it "Add to Recipes".
 2. Tap the (i) / settings → turn on "Show in Share Sheet", accept URLs and Text.
 3. Add action "Get Contents of URL":
-   - URL: http://192.168.50.66:8099/reel
+   - URL: http://<your Home Assistant IP>:8099/reel
    - Method: POST
    - Headers: X-Token = your share_token
    - Request Body: JSON, key `url` = Shortcut Input
