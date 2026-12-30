@@ -1,11 +1,12 @@
 """Reel Recipes: Instagram reel link in, saved recipe and shopping list out."""
 import asyncio, base64, hmac, html, json, logging, os, re, threading, time
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import requests, yt_dlp
 from aiohttp import web
 
-import llm, phone, prices
+import llm, phone, planner, prices
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("recipe_reels")
@@ -16,6 +17,8 @@ SHARE_TOKEN = os.environ.get("SHARE_TOKEN", "")
 SHOPPING_LIST = os.environ.get("SHOPPING_LIST") or "todo.shopping_list"
 STORES = json.loads(os.environ.get("STORES") or '["checkers","pnp","woolworths"]')
 PNP_STORE_CODE = os.environ.get("PNP_STORE_CODE") or "WC21"
+MORNING = os.environ.get("MORNING_MESSAGE", "")  # "07:00", or empty for none
+PHONE = os.environ.get("NOTIFY_SERVICE", "").removeprefix("notify.")
 INGRESS_IP = "172.30.32.2"  # Home Assistant's ingress proxy
 
 RECIPES = Path(os.environ.get("RECIPES_DIR", "/share/recipes"))
@@ -111,6 +114,10 @@ def notify(title: str, message: str):
         ha_service("persistent_notification", "create", {"title": title, "message": message})
     except Exception:
         log.exception("Couldn't send the notification %r", title)
+
+
+def ha_state(entity: str, state: str, attributes: dict):
+    requests.post(f"{HA}/states/{entity}", headers=HA_HEADERS, json={"state": state, "attributes": attributes}, timeout=15).raise_for_status()
 
 
 # ---------- saved recipes ----------
@@ -209,11 +216,16 @@ def start(key: str, text: str, fn, *args) -> None:
     asyncio.get_running_loop().run_in_executor(None, run)
 
 
+def open_items() -> list[str]:
+    """What still has to be bought, from the shopping list."""
+    got = ha_service("todo", "get_items", {"entity_id": SHOPPING_LIST, "status": ["needs_action"]}, respond=True)
+    return [i["summary"] for i in got.get(SHOPPING_LIST, {}).get("items", [])]
+
+
 def add_to_list(recipe: dict) -> int:
     """Adds what isn't already open on the shopping list. Returns how many were added."""
     try:
-        got = ha_service("todo", "get_items", {"entity_id": SHOPPING_LIST, "status": ["needs_action"]}, respond=True)
-        there = {i["summary"].lower() for i in got.get(SHOPPING_LIST, {}).get("items", [])}
+        there = {i.lower() for i in open_items()}
     except Exception:
         log.exception("Couldn't read %s, adding everything", SHOPPING_LIST)
         there = set()
@@ -321,6 +333,117 @@ def swap(slug: str, n: int, choice: int):
         log.info("%s wasn't on the shopping list", prices.amount(old))
 
 
+# ---------- the week ----------
+def planned(first: str, last: str) -> tuple[list[dict], dict[str, dict]]:
+    """The meals from first to last whose recipe still exists, and those recipes."""
+    meals = planner.meals_between(first, last)
+    recipes = {m["slug"]: read_recipe(m["slug"]) for m in meals if recipe_file(m["slug"])}
+    return [m for m in meals if m["slug"] in recipes], recipes
+
+
+def week_end(start: str) -> str:
+    return (date.fromisoformat(start) + timedelta(days=6)).isoformat()
+
+
+def still_to_shop(start: str, since: str) -> list[dict]:
+    return planner.needed(*planned(since, week_end(start)))
+
+
+def make_week_list(job: dict, start: str):
+    since = max(start, date.today().isoformat())  # days that have passed need no shopping
+    lines = still_to_shop(start, since)
+    if not lines:
+        raise RuntimeError("There are no meals left to shop for in this week.")
+    items = planner.merge(lines)
+    planner.change_list(start, lambda d: d.update(since=since, lines=lines, items=items, prices=None))
+    job["text"] = "Your list is ready. Checking prices, which takes a minute or two for a full week"
+    price_week(job, start)
+    job["text"] = "Your list and prices are ready."
+
+
+def price_week(job: dict, start: str, fresh: bool = False):
+    items = planner.read_list(start)["items"]
+    result = prices.compare({"ingredients": items}, STORES, fresh, pnp_store_code=PNP_STORE_CODE)
+    if not result["stores"]:
+        raise RuntimeError("The list is ready, but none of the stores could be reached for prices. Try again later.")
+    planner.change_list(start, lambda d: d.update(prices=result) if d["items"] == items else None)
+    job["text"] = "Prices updated."
+
+
+def send_week_list(job: dict, start: str):
+    """Puts the merged list on the shopping list, in place of the separate lines the same recipes put there earlier."""
+    week = planner.read_list(start)
+    names = list(dict.fromkeys(prices.amount(i) for i in week["items"]))
+    before = {n.lower() for n in week.get("sent", [])}
+    now_open = open_items()
+    there = {n.lower() for n in now_open}
+    replaced = before | {prices.amount(line).lower() for line in week["lines"]}
+    add = [n for n in names if n.lower() not in there | before]  # sent before but no longer open means it's bought
+    drop = [n for n in now_open if n.lower() in replaced - {n.lower() for n in names}]
+    for n in add:
+        ha_service("todo", "add_item", {"entity_id": SHOPPING_LIST, "item": n})
+    planner.change_list(start, lambda d: d.update(sent=list(dict.fromkeys(d.get("sent", []) + names))))
+    for n in drop:
+        ha_service("todo", "remove_item", {"entity_id": SHOPPING_LIST, "item": n})
+    job["text"] = (f"{len(add)} added to your shopping list." if add else "Everything is already on your shopping list, or ticked off.") + (
+        f" {len(drop)} separate recipe lines were replaced by the combined amounts." if drop else "")
+
+
+def todays_meals() -> dict[str, list[str]]:
+    today = date.today().isoformat()
+    meals, recipes = planned(today, today)
+    return {meal: [recipes[m["slug"]]["title"] for m in meals if m["meal"] == meal] for meal in planner.MEALS}
+
+
+def show_today():
+    """Today's meals as a sensor, for a dashboard card."""
+    try:
+        today = todays_meals()
+        ha_state("sensor.reel_recipes_today", (", ".join(today["dinner"]) or "Nothing planned")[:255],
+                 {"friendly_name": "Dinner today", "icon": "mdi:silverware-fork-knife", **{k: ", ".join(v) for k, v in today.items()}})
+    except Exception as e:
+        log.warning("Couldn't update sensor.reel_recipes_today: %s", e)
+
+
+def morning_message(now: datetime):
+    """Once a day, from the chosen time until noon: what's planned and what to take out of the freezer."""
+    day = now.date().isoformat()
+    if not MORNING or not MORNING <= now.strftime("%H:%M") < max("12:00", MORNING[:2] + ":59") or planner.read_plan()["notified"] == day:
+        return
+    planner.change_plan(lambda p: p.update(notified=day))
+    today = todays_meals()
+    if not any(today.values()):
+        return
+    tomorrow = (now.date() + timedelta(days=1)).isoformat()
+    meals, recipes = planned(day, tomorrow)
+    soon = [m for m in meals if m["date"] == day or m["meal"] != "dinner"]
+    frozen = planner.to_defrost(planner.needed(soon, recipes))
+    text = "\n".join(f"{meal.title()}: {', '.join(names)}" for meal, names in today.items() if names)
+    if frozen:
+        text += "\n\nTake out of the freezer if it's in there: " + ", ".join(frozen)
+    title = f"Dinner tonight: {', '.join(today['dinner'])}" if today["dinner"] else "Today's meals"
+    notify(title, text)
+    if PHONE:
+        ha_service("notify", PHONE, {"title": title, "message": text})
+
+
+async def keep_time(app: web.Application):
+    async def loop():
+        n = 0
+        while True:
+            try:
+                if n % 5 == 0:  # Home Assistant forgets the sensor when it restarts
+                    await asyncio.to_thread(show_today)
+                await asyncio.to_thread(morning_message, datetime.now())
+            except Exception:
+                log.exception("Morning message")
+            n += 1
+            await asyncio.sleep(60)
+    task = asyncio.create_task(loop())
+    yield
+    task.cancel()
+
+
 # ---------- pages ----------
 def esc(s) -> str:
     return html.escape(str(s if s is not None else ""))
@@ -328,7 +451,7 @@ def esc(s) -> str:
 
 SCRIPT = """
 function refresh() {  // while work is running, unless a link is being typed
-  setTimeout(() => document.querySelector('input[name=url]')?.value ? refresh() : location.reload(), 4000);
+  setTimeout(() => document.querySelector('input[name=url]')?.value || document.querySelector('dialog[open],.dragging') ? refresh() : location.reload(), 4000);
 }
 document.querySelectorAll('input[type=checkbox]').forEach((box) => {  // ticks survive a reload
   const key = 'reelrecipes ' + location.pathname.split('/').pop() + ' ' + box.dataset.k;
@@ -374,7 +497,7 @@ async def ui_home(request: web.Request):
     if "nolink" in request.query:
         msgs = '<p class="msg bad">That isn\'t an Instagram link. Copy the link from the reel\'s Share menu.</p>' + msgs
     cards = "".join(f'<a class=card href="recipe/{esc(r["slug"])}">{picture(r, "")}{esc(r.get("title"))}</a>' for r in load_recipes())
-    return page("Reel Recipes", "<h1>Reel Recipes</h1>", f"""<form class=add method=post action="add">
+    return page("Reel Recipes", '<h1>Reel Recipes</h1>' + f'<a href="week/{planner.monday(date.today())}">Meal planner &rarr;</a>', f"""<form class=add method=post action="add">
 <input name=url type=text inputmode=url aria-label="Instagram reel link" placeholder="Paste an Instagram reel link" required><button>Add</button></form>
 {msgs}<div class=grid>{cards}</div>{"" if cards else "<p>No recipes yet. Paste a reel link above, or share one from Instagram.</p>"}""", running)
 
@@ -405,7 +528,7 @@ async def ui_recipe(request: web.Request):
     return page(r["title"], f'<a href="../">&larr; All recipes</a><h1>{esc(r["title"])}</h1>', f"""{msgs}{picture(r, "../", "hero")}
 <p class=muted>{serves}<a href="{esc(r.get('url'))}" target=_blank rel=noopener>Original reel</a>{by}</p>
 <h2>Ingredients</h2><ul class=plain>{ing}</ul><p>{button(f"../list/{slug}", "Add to shopping list")}</p>
-{price_table(slug)}{sixty60_list(slug)}<h2>Method</h2><ol>{steps}</ol>
+{plan_form(r)}{price_table(read_prices(slug), f"../compare/{slug}")}{sixty60_list(read_prices(slug))}<h2>Method</h2><ol>{steps}</ol>
 <details><summary class=muted>Delete this recipe</summary><p>{button(f"../delete/{slug}", "Delete for good", "quiet")}</p></details>""", running)
 
 
@@ -414,9 +537,8 @@ def read_prices(slug: str) -> dict | None:
     return json.loads(f.read_text()) if f.exists() else None
 
 
-def price_table(slug: str) -> str:
-    check = button(f"../compare/{slug}", "Check prices now", "quiet")
-    p = read_prices(slug)
+def price_table(p: dict | None, action: str) -> str:
+    check = button(action, "Check prices now", "quiet")
     if not p:
         return f"<h2>Prices</h2><p>Not checked yet.</p>{check}"
     stores = p["stores"]
@@ -445,9 +567,9 @@ def price_table(slug: str) -> str:
 <tr class=total><td>Total</td>{totals}</tr></table><p class=muted>{esc(' '.join(notes))}</p>{check}"""
 
 
-def sixty60_list(slug: str) -> str:
+def sixty60_list(p: dict | None) -> str:
     """Checkers picks as a Sixty60 shopping list with product links (no login needed)."""
-    p = read_prices(slug) or {"lines": []}
+    p = p or {"lines": []}
     picks = [x for line in p["lines"] for x in line.get("picks", []) if x.get("store") == "checkers" and x.get("product")]
     if not picks:
         return ""
@@ -462,6 +584,147 @@ def sixty60_list(slug: str) -> str:
     return f"""<h2>Sixty60 list</h2><p><a class=btn href="https://www.checkers.co.za/#reelrecipes={token}" target=_blank rel=noopener>Add all to my Sixty60 cart</a></p>
 <p class=muted>About {money(sum(x.get('cost', 0) for x in picks))}. The button needs the free Reel Recipes browser script, a one-time setup described on the
 app's Documentation tab. Without it, tap a product to open it in Sixty60 and tick it off here.</p><ul class=plain>{items}</ul>"""
+
+
+def day_name(day: str, long: bool = False) -> str:
+    d = date.fromisoformat(day)
+    return f"{d:%A} {d.day} {d:%B}" if long else f"{d:%a} {d.day} {d:%b}"
+
+
+def options(pairs, chosen=None) -> str:
+    return "".join(f'<option value="{esc(v)}"{" selected" if v == chosen else ""}>{esc(t)}</option>' for v, t in pairs)
+
+
+MEAL_OPTIONS = [(m, m.title()) for m in planner.MEALS]
+
+
+def plan_form(r: dict) -> str:
+    """On a recipe page: put it on a day."""
+    days = [(date.today() + timedelta(days=n)).isoformat() for n in range(14)]
+    return f"""<details class=plan><summary>Plan this meal</summary><form class=row method=post action="../plan">
+<input type=hidden name=do value=add><input type=hidden name=slug value="{esc(r['slug'])}">
+<select name=date aria-label=Day>{options((d, day_name(d)) for d in days)}</select>
+<select name=meal aria-label=Meal>{options(MEAL_OPTIONS, "dinner")}</select><button>Add to plan</button></form></details>"""
+
+
+def serves_text(m: dict, r: dict) -> str:
+    n = m["serves"]
+    return f"Serves {n}" if planner.base_servings(r) else "Recipe as is" if n == 1 else f"Recipe × {n}"
+
+
+WEEK_SCRIPT = """
+const pick = document.getElementById('pick'), edit = document.getElementById('edit');
+const fill = (box, values) => Object.entries(values).forEach(([k, v]) => { box.querySelector(`[name=${k}]`).value = v; });
+document.querySelectorAll('.slot > button').forEach((b) => b.onclick = () => {
+  const s = b.parentElement;
+  fill(pick, {date: s.dataset.date, meal: s.dataset.meal});
+  pick.querySelector('h2').textContent = b.getAttribute('aria-label');
+  pick.showModal();
+});
+document.querySelectorAll('.meal > button').forEach((b) => b.onclick = () => {
+  const m = b.parentElement, s = m.closest('.slot');
+  fill(edit, {id: m.dataset.id, date: s.dataset.date, meal: s.dataset.meal, serves: m.dataset.serves});
+  edit.querySelector('h2').textContent = m.querySelector('a').textContent;
+  edit.querySelector('.count').textContent = m.dataset.known ? 'Serves' : 'Times to make the recipe';
+  edit.showModal();
+});
+document.querySelectorAll('dialog').forEach((d) => {
+  d.onclick = (e) => { if (e.target === d) d.close(); };
+  d.querySelector('.close').onclick = () => d.close();
+});
+document.getElementById('find')?.addEventListener('input', (e) => pick.querySelectorAll('.choice').forEach((c) => {
+  c.hidden = !c.textContent.toLowerCase().includes(e.target.value.trim().toLowerCase());
+}));
+document.querySelectorAll('[draggable=true]').forEach((d) => {
+  d.ondragstart = (e) => { e.dataTransfer.setData('text/plain', JSON.stringify({...d.dataset})); d.classList.add('dragging'); };
+  d.ondragend = () => d.classList.remove('dragging');
+});
+document.querySelectorAll('.slot').forEach((s) => {
+  s.ondragover = (e) => { if (document.querySelector('.dragging')) { e.preventDefault(); s.classList.add('over'); } };
+  s.ondragleave = () => s.classList.remove('over');
+  s.ondrop = async (e) => {
+    e.preventDefault(); s.classList.remove('over');
+    const d = JSON.parse(e.dataTransfer.getData('text/plain')), to = {date: s.dataset.date, meal: s.dataset.meal};
+    await fetch('../plan', {method: 'POST', body: new URLSearchParams(d.id ? {do: 'save', id: d.id, serves: d.serves, ...to} : {do: 'add', slug: d.slug, ...to})});
+    location.reload();
+  };
+});
+"""
+
+
+async def ui_week_now(request: web.Request):
+    raise web.HTTPSeeOther(f"week/{planner.monday(date.today())}")
+
+
+def week_start(request: web.Request) -> str:
+    try:
+        day = date.fromisoformat(request.match_info["start"])
+        day + timedelta(days=14), day - timedelta(days=14)
+    except (ValueError, OverflowError):
+        raise web.HTTPNotFound()
+    return planner.monday(day).isoformat()
+
+
+async def ui_week(request: web.Request):
+    start = week_start(request)
+    if start != request.match_info["start"]:
+        raise web.HTTPSeeOther(start)
+    first, today, this_week = date.fromisoformat(start), date.today().isoformat(), planner.monday(date.today()).isoformat()
+    msgs, running = job_messages([k for k in JOBS if k.split(" ")[1:2] == [start]])
+    library = load_recipes()
+    meals, recipes = planned(start, week_end(start))
+    days = ""
+    for d in ((first + timedelta(days=n)).isoformat() for n in range(7)):
+        slots = ""
+        for meal in planner.MEALS:
+            cards = ""
+            for m in meals:
+                if (m["date"], m["meal"]) != (d, meal):
+                    continue
+                r = {**recipes[m["slug"]], "slug": m["slug"]}
+                cards += f"""<div class=meal draggable=true data-id="{m['id']}" data-serves={m['serves']}{' data-known=1' if planner.base_servings(r) else ''}>
+{picture(r, "../")}<a href="../recipe/{r['slug']}" draggable=false>{esc(r['title'])}</a>
+<button class="quiet small" aria-label="Change {esc(r['title'])}">{serves_text(m, r)}</button></div>"""
+            slots += f"""<div class=slot data-date={d} data-meal={meal}><h3>{meal.title()}</h3>{cards}
+<button class="quiet small" aria-label="Add {meal} for {day_name(d, True)}">+</button></div>"""
+        days += f'<section class="day{" today" if d == today else " past" if d < today else ""}"><h2>{day_name(d, True)}{" · today" if d == today else ""}</h2><div class=slots>{slots}</div></section>'
+    tray = "".join(f'<div class=chip draggable=true data-slug="{r["slug"]}">{picture(r, "../")}<span>{esc(r.get("title"))}</span></div>' for r in library)
+    choices = "".join(f'<button class="choice quiet" name=slug value="{r["slug"]}">{picture(r, "../")}<span>{esc(r.get("title"))}</span></button>' for r in library)
+    empty = '<p>No recipes yet. <a href="../">Add one from a reel</a> first.</p>'
+    dates = [(first + timedelta(days=n)).isoformat() for n in range(14)]
+    nav = lambda n, label: f'<a class="btn quiet" href="{first + timedelta(days=n)}">{label}</a>'
+    return page("Meal planner", '<a href="../">&larr; All recipes</a><h1>Meal planner</h1>', f"""{msgs}<nav class=row>{nav(-7, "&larr; Week before")}
+{f'<a class="btn quiet" href="{this_week}">This week</a>' if start != this_week else ""}{nav(7, "Week after &rarr;")}</nav>
+{f'<div class=tray><p class=muted>Drag a recipe onto a meal, or press + on the meal.</p><div class=chips>{tray}</div></div>' if tray else ""}
+{days}{week_list(start, meals)}
+<dialog id=pick aria-labelledby=pick-title><form method=post action="../plan"><h2 id=pick-title></h2><input type=hidden name=do value=add><input type=hidden name=date><input type=hidden name=meal>
+{'<input id=find type=search aria-label="Find a recipe" placeholder="Find a recipe">' if len(library) > 8 else ""}<div class=choices>{choices or empty}</div>
+<button type=button class="quiet close">Cancel</button></form></dialog>
+<dialog id=edit aria-labelledby=edit-title><form method=post action="../plan"><h2 id=edit-title></h2><input type=hidden name=id>
+<label><span class=count></span><input name=serves type=number inputmode=numeric min=1 max=50 required></label>
+<label>Day<select name=date>{options((d, day_name(d)) for d in dates)}</select></label>
+<label>Meal<select name=meal>{options(MEAL_OPTIONS)}</select></label>
+<div class=row><button name=do value=save>Save</button><button name=do value=remove class=quiet formnovalidate>Remove</button>
+<button type=button class="quiet close">Cancel</button></div></form></dialog><script>{WEEK_SCRIPT}</script>""", running)
+
+
+def week_list(start: str, meals: list[dict]) -> str:
+    week = planner.read_list(start)
+    left = any(m["date"] >= date.today().isoformat() for m in meals)
+    if not week.get("items"):
+        return "<h2>Shopping list</h2>" + (f"""<p>One list for all the meals from today on, with the same ingredients added together and prices compared.</p>
+{button(f"../weeklist/{start}/make", "Make the shopping list")}""" if left else "<p>Plan a meal from today on, then make one shopping list for the whole week here.</p>")
+    old = ""
+    if still_to_shop(start, week["since"]) != week["lines"]:
+        old = '<div class="msg bad"><p>The plan or a recipe changed after this list was made.</p>' + (
+            button(f"../weeklist/{start}/make", "Update the list") if left else "") + "</div>"
+    items = ""
+    for i in week["items"]:
+        where = " + ".join(dict.fromkeys(f"{x['title']}{' (' + x['amount'] + ')' if x['amount'] and len(i['from']) > 1 else ''}" for x in i["from"]))
+        items += f"<li>{esc(prices.amount(i))}<br><small>{esc(where)}</small></li>"
+    return f"""<h2>Shopping list</h2>{old}<p class=muted>{len(week['items'])} items for {day_name(week['since'])} to {day_name(week_end(start))}.</p>
+<ul class="plain weeklist">{items}</ul><p>{button(f"../weeklist/{start}/send", "Add to shopping list")}</p>
+{price_table(week.get("prices"), f"../weeklist/{start}/prices")}{sixty60_list(week.get("prices"))}"""
 
 
 # ---------- requests ----------
@@ -545,7 +808,48 @@ async def ui_delete(request: web.Request):
     with _files:
         for ext in ("json", "md", "jpg", "prices.json"):
             (RECIPES / f"{slug}.{ext}").unlink(missing_ok=True)
+    planner.change_plan(lambda p: p.update(meals=[m for m in p["meals"] if m["slug"] != slug]))
+    asyncio.get_running_loop().run_in_executor(None, show_today)
     raise web.HTTPSeeOther("../")
+
+
+async def ui_plan(request: web.Request):
+    """Add, change or remove one planned meal."""
+    f = await request.post()
+    do, bad = f.get("do"), web.HTTPBadRequest(text="That meal couldn't be saved. Go back and try again.")
+    if do == "remove":
+        gone = next((m for m in planner.read_plan()["meals"] if m["id"] == f.get("id")), None)
+        day = gone["date"] if gone else date.today().isoformat()
+        planner.change_plan(lambda p: p.update(meals=[m for m in p["meals"] if m["id"] != f.get("id")]))
+    else:
+        try:
+            day, serves = date.fromisoformat(f.get("date", "")).isoformat(), int(f.get("serves") or 0)
+        except ValueError:
+            raise bad
+        if f.get("meal") not in planner.MEALS or not 0 <= serves <= 50:
+            raise bad
+        if do == "add" and recipe_file(f.get("slug", "")):
+            serves = serves or min(planner.base_servings(read_recipe(f["slug"])) or 1, 50)
+            planner.change_plan(lambda p: p["meals"].append(planner.new_meal(f["slug"], day, f["meal"], serves)))
+        elif do == "save" and serves:
+            planner.change_plan(lambda p: [m.update(date=day, meal=f["meal"], serves=serves) for m in p["meals"] if m["id"] == f.get("id")])
+        else:
+            raise bad
+    asyncio.get_running_loop().run_in_executor(None, show_today)
+    raise web.HTTPSeeOther(f"week/{planner.monday(date.fromisoformat(day))}")
+
+
+async def ui_week_list(request: web.Request):
+    week, do = week_start(request), request.match_info["do"]
+    if do != "make" and not planner.read_list(week).get("items"):
+        raise web.HTTPNotFound()
+    if do == "make":
+        start(f"week {week}", "Making the shopping list", make_week_list, week)
+    elif do == "prices":
+        start(f"week {week}", "Checking prices, which takes a minute or two for a full week", price_week, week, True)
+    else:
+        start(f"send {week}", "Adding to your shopping list", send_week_list, week)
+    raise web.HTTPSeeOther(f"../../week/{week}")
 
 
 async def ui_thumb(request: web.Request):
@@ -564,6 +868,8 @@ def make_app() -> web.Application:
         web.get("/recipe/{slug}", ui_recipe), web.get("/thumb/{slug}", ui_thumb),
         web.post("/compare/{slug}", ui_compare), web.post("/list/{slug}", ui_list), web.post("/delete/{slug}", ui_delete),
         web.post(r"/substitute/{slug}/{n:\d+}", ui_substitute), web.post(r"/unswap/{slug}/{n:\d+}", ui_swap),
+        web.get("/week", ui_week_now), web.get("/week/{start}", ui_week), web.post("/plan", ui_plan),
+        web.post("/weeklist/{start}/{do:make|prices|send}", ui_week_list),
         web.post(r"/swap/{slug}/{n:\d+}/{choice:\d+}", ui_swap)])
     return app
 
@@ -571,4 +877,6 @@ def make_app() -> web.Application:
 if __name__ == "__main__":
     if not SHARE_TOKEN:
         log.warning("share_token is empty, so anyone on your network can send reels to this app and use your Claude credit")
-    web.run_app(make_app(), port=8099)
+    reel_recipes = make_app()
+    reel_recipes.cleanup_ctx.append(keep_time)
+    web.run_app(reel_recipes, port=8099)

@@ -3,9 +3,12 @@
 Home Assistant's sidebar has its own login. Anything that opens the port directly signs in here with phone_password,
 and with no password set, stays locked out."""
 import contextvars, hashlib, hmac, logging, os, secrets, time
+from datetime import date, timedelta
 from pathlib import Path
 
 from aiohttp import web
+
+import planner
 
 log = logging.getLogger("recipe_reels")
 HERE = Path(__file__).parent
@@ -98,6 +101,9 @@ def routes(page, recipes_dir: Path, slugs) -> list:
             pages[f"/recipe/{s}"] = version(f"{s}.json", f"{s}.prices.json", f"{s}.jpg")
             if (recipes_dir / f"{s}.jpg").exists():
                 pages[f"/thumb/{s}"] = version(f"{s}.jpg")
+        today, recipes = date.today(), "".join(pages.values())  # the planner shows recipe names, and which day is today
+        for week in (planner.monday(today), planner.monday(today) + timedelta(days=7)):
+            pages[f"/week/{week}"] = hashlib.sha256((version("meal_plan.json", f"week_{week}.json") + f"{today}{recipes}").encode()).hexdigest()[:16]
         pages["/"] = hashlib.sha256("".join([code, *(k + v for k, v in pages.items())]).encode()).hexdigest()[:16]
         return web.json_response(pages, headers={"Cache-Control": "no-store"})
 

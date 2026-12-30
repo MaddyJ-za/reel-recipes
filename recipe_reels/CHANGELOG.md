@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+- New: meal planner. Put saved recipes on breakfast, lunch or dinner for any day, and set how many people each meal feeds.
+- New: one shopping list for the week, with amounts scaled, the same ingredients added together, prices compared and the Sixty60 button.
+- New: a morning message with the day's meals and what to take out of the freezer (morning_message, notify_service).
+- New: sensor.reel_recipes_today, for showing today's meals on a dashboard.
+
 ## 0.6.0
 - New: install Reel Recipes on your phone's Home Screen, with its own login and offline copies of your recipes. Off until you
   set phone_password; see "Phone app" on the Documentation tab.

@@ -1,5 +1,5 @@
 name: Reel Recipes
-version: "0.6.0"
+version: "0.7.0"
 slug: recipe_reels
 description: Turn Instagram recipe reels into a saved recipe, a shopping list and a price comparison
 arch:
@@ -28,6 +28,8 @@ options:
     - pnp
     - woolworths
   pnp_store_code: WC21
+  morning_message: "07:00"
+  notify_service: ""
 schema:
   anthropic_api_key: password
   share_token: password
@@ -37,3 +39,5 @@ schema:
   stores:
     - list(checkers|pnp|woolworths)
   pnp_store_code: str?
+  morning_message: match(^(([01][0-9]|2[0-3]):[0-5][0-9])?$)?
+  notify_service: str?
