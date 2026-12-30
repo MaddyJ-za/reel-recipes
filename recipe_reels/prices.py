@@ -24,9 +24,18 @@ def search_checkers(term: str, **_) -> list[dict]:
         "displayOptions": {}}, "forYouBonusBuyIds": []}
     r = requests.post("https://www.checkers.co.za/api/catalogue/get-products-filter", json=body, headers=UA, timeout=20)
     r.raise_for_status()
-    return [{"name": p.get("displayName") or p.get("name"), "price": p.get("discountedPrice") or p.get("price"),
+    return [{"name": p.get("displayName") or p.get("name"), **checkers_pack(p),
              "on_special": bool(p.get("isOnPromotion")), "in_stock": not p.get("outOfStock"), "url": checkers_url(p)}
             for p in r.json().get("products", [])]
+
+
+def checkers_pack(p: dict) -> dict:
+    """Meat is priced per kg but sold in packs, so work out what an average pack costs."""
+    price, sizes = p.get("discountedPrice") or p.get("price"), p.get("variableWeightOptions")
+    if not price or p.get("unitOfMeasure") != "KG" or not sizes:
+        return {"price": price}
+    kg = min((s["minimumValue"] + s["maximumValue"]) / 2000 for s in sizes)
+    return {"price": round(price * kg, 2), "pack": f"about {kg:.2g} kg"}
 
 
 def checkers_url(p: dict) -> str:
@@ -48,13 +57,26 @@ def search_pnp(term: str, pnp_store_code: str = "WC21", **_) -> list[dict]:
     out = []
     for p in r.json().get("products", []):
         price = (p.get("price") or {}).get("value")
+        price = price and round(price, 2)
         out.append({"name": p.get("name"), "price": price,
                     "on_special": bool(p.get("potentialPromotions")),
                     "in_stock": (p.get("stock") or {}).get("stockLevelStatus", "inStock") != "outOfStock"})
     return out
 
 
-SEARCHERS = {"checkers": search_checkers, "pnp": search_pnp}  # Woolworths: not yet, needs a delivery address
+def search_woolworths(term: str, **_) -> list[dict]:
+    """The search service behind woolworths.co.za, with the public key its pages use. Woolworths has three regional price
+    lists that differ by a few rand on some items; p30 is the one its site uses before a delivery address is set."""
+    r = requests.get("https://wpkmgeuco-zone.cnstrc.com/v1/search/" + requests.utils.quote(term, safe=""),
+                     params={"key": "key_tw9hKe0fkfgEf36D", "num_results_per_page": 8}, headers=UA, timeout=20)
+    r.raise_for_status()
+    found = [(p.get("value"), p.get("data", {})) for p in r.json()["response"]["results"]]
+    return [{"name": name, "price": d.get("p30"), "on_special": bool(d.get("p30_wp")), "in_stock": True,
+             "url": "https://www.woolworths.co.za/" + d["url"] if d.get("url") else None}
+            for name, d in found if d.get("prodtype") == "Food"]
+
+
+SEARCHERS = {"checkers": search_checkers, "pnp": search_pnp, "woolworths": search_woolworths}
 
 
 def _load_cache() -> dict:
@@ -139,7 +161,8 @@ def compare(recipe: dict, stores: list[str], fresh: bool = False, **opts) -> dic
                     pid = f"{s[0]}{len(by_id) + 1}"
                     by_id[pid] = (s, n, p)
                     candidates.setdefault(s, {}).setdefault(n, []).append(
-                        {"id": pid, "name": p["name"], "price": p["price"], "in_stock": p["in_stock"]})
+                        {"id": pid, "name": p["name"], "price": p["price"], "in_stock": p["in_stock"],
+                         **({"pack": p["pack"]} if p.get("pack") else {})})
     chosen = {}
     if by_id:
         answer = llm.ask(MATCH_PROMPT.format(
@@ -162,7 +185,7 @@ def compare(recipe: dict, stores: list[str], fresh: bool = False, **opts) -> dic
             costs[s] = round(p["price"] * qty, 2)
             totals[s]["total"] = round(totals[s]["total"] + costs[s], 2)
             picks.append({"store": s, "product": p["name"], "unit_price": p["price"], "qty": qty, "cost": costs[s],
-                          "url": p.get("url"), "on_special": p.get("on_special", False)})
+                          "url": p.get("url"), "pack": p.get("pack"), "on_special": p.get("on_special", False)})
         lines.append({"ingredient": amount(i), "picks": picks, "cheapest": min(costs, key=costs.get) if costs else None})
     # A basket with things missing looks cheap, so only compare the stores that found the most.
     fewest = min((t["missing"] for t in totals.values()), default=0)

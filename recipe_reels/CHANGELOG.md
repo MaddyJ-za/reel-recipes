@@ -2,16 +2,18 @@
 
 ## 0.5.0
 - New: Swap button that suggests substitutes for an ingredient, with undo.
+- New: Woolworths prices, with no delivery address needed.
 - New: "Add to shopping list" on each recipe, and a way to delete a recipe.
 - New: pages show progress and errors, and refresh themselves.
 - New: refreshed look, with dark mode.
 - Fixed: Sonnet and Opus models (5.5 and later) no longer fail.
 - Fixed: a store that found few or no products could be named cheapest.
+- Fixed: Checkers meat priced per kg now counts as the price of an average pack.
 - Fixed: "Check prices now" reused day-old prices.
 - Fixed: product names, prices and links now always come from the store's own results.
 - Fixed: two recipes with the same name overwrote each other, and sharing a reel twice duplicated the list.
 - Fixed: thumbnails disappeared once Instagram's links expired (for newly added recipes).
 - Fixed: one failing step no longer stops the others.
 - Security: pages only open through Home Assistant. The network port accepts nothing but the phone shortcut.
-- Removed the delivery_area option, which had no effect, and Woolworths from the default stores.
+- Removed the delivery_area option, which had no effect.
 - The browser script (1.2.0) no longer adds a merely similar product when it can't find the right one.

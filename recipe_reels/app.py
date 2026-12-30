@@ -14,7 +14,7 @@ HA = "http://supervisor/core/api"
 HA_HEADERS = {"Authorization": f"Bearer {os.environ.get('SUPERVISOR_TOKEN', '')}"}
 SHARE_TOKEN = os.environ.get("SHARE_TOKEN", "")
 SHOPPING_LIST = os.environ.get("SHOPPING_LIST") or "todo.shopping_list"
-STORES = json.loads(os.environ.get("STORES") or '["checkers","pnp"]')
+STORES = json.loads(os.environ.get("STORES") or '["checkers","pnp","woolworths"]')
 PNP_STORE_CODE = os.environ.get("PNP_STORE_CODE") or "WC21"
 INGRESS_IP = "172.30.32.2"  # Home Assistant's ingress proxy
 
@@ -429,8 +429,9 @@ def price_table(slug: str) -> str:
             x = picks.get(s) or {}
             if x.get("product"):
                 qty = f"{x['qty']} × " if (x.get("qty") or 1) > 1 else ""
+                pack = f", {esc(x['pack'])}" if x.get("pack") else ""
                 special = " (on special)" if x.get("on_special") else ""
-                cells += f"<td{' class=best' if line.get('cheapest') == s else ''}>{money(x.get('cost', 0))}<small>{qty}{esc(x['product'])}{special}</small></td>"
+                cells += f"<td{' class=best' if line.get('cheapest') == s else ''}>{money(x.get('cost', 0))}<small>{qty}{esc(x['product'])}{pack}{special}</small></td>"
             else:
                 cells += "<td class=muted>not found</td>"
         rows += f"<tr><td>{esc(line.get('ingredient'))}</td>{cells}</tr>"
@@ -440,7 +441,7 @@ def price_table(slug: str) -> str:
     notes = [f"Checked {time.strftime('%d %b %H:%M', time.localtime(p['at']))}."]
     notes += [f"{prices.STORE_NAMES[s]} couldn't be reached." for s in p.get("unavailable", [])]
     notes += [f"{prices.STORE_NAMES[s]} isn't supported yet." for s in p.get("skipped", [])]
-    return f"""<h2>Prices</h2><table><tr><th>Ingredient</th>{head}</tr>{rows}
+    return f"""<h2>Prices</h2><table><tr><th>Item</th>{head}</tr>{rows}
 <tr class=total><td>Total</td>{totals}</tr></table><p class=muted>{esc(' '.join(notes))}</p>{check}"""
 
 

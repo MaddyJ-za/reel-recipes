@@ -185,3 +185,19 @@ def test_claude_request(monkeypatch):
 
     assert asyncio.run(go()) == {"a": 1}
     assert len(seen) == 2 and "tool_choice" not in seen[0] and seen[0]["output_config"]["format"]["type"] == "json_schema"
+
+
+def test_woolworths_results(monkeypatch):
+    def item(name, **data):
+        return {"value": name, "data": {"p10": 1, "p30": 33.99, "p30_wp": 0, "url": "prod/x", "prodtype": "Food", **data}}
+    reply = type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: {"response": {"results": [
+        item("Whipping Cream 250 ml"), item("Cream Jersey", prodtype="Clothing")]}}})()
+    monkeypatch.setattr(prices.requests, "get", lambda *a, **k: reply)
+    assert prices.search_woolworths("cream") == [{"name": "Whipping Cream 250 ml", "price": 33.99, "on_special": False,
+                                                  "in_stock": True, "url": "https://www.woolworths.co.za/prod/x"}]
+
+
+def test_checkers_price_per_kg_becomes_a_pack_price():
+    meat = {"discountedPrice": 100, "unitOfMeasure": "KG", "variableWeightOptions": [{"minimumValue": 1000, "maximumValue": 1200}]}
+    assert prices.checkers_pack(meat) == {"price": 110, "pack": "about 1.1 kg"}
+    assert prices.checkers_pack({"price": 20, "unitOfMeasure": "EA"}) == {"price": 20}

@@ -25,6 +25,7 @@ options:
   stores:
     - checkers
     - pnp
+    - woolworths
   pnp_store_code: WC21
 schema:
   anthropic_api_key: password

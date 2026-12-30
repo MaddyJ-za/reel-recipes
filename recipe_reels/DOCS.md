@@ -16,12 +16,13 @@ can leave it out. **Use** changes the recipe, renames the item on your shopping 
 the original back.
 
 ## Price comparison
-After each recipe is added, Reel Recipes searches Checkers and Pick n Pay for every ingredient, has Claude pick the
+After each recipe is added, Reel Recipes searches Checkers, Pick n Pay and Woolworths for every ingredient, has Claude pick the
 product a shopper would buy (right item, sensible pack size), and shows a price table with the cheapest store per item
 and per basket on the recipe page. A notification tells you the cheapest store. Prices are cached for a day.
 Use "Check prices now" on a recipe to search again. The cheapest store is chosen among the stores that found the most
 ingredients, so a half-empty basket never wins. Prices are what each site shows without a delivery address; your store may
-differ. Woolworths isn't supported yet (its site needs a delivery address first).
+differ. Woolworths has three regional price lists that differ by a few rand on some items, and the app uses the one its site
+shows by default. It doesn't check Woolworths stock.
 
 ## Sixty60 list and one-click cart
 Each recipe page shows a Sixty60 list: the Checkers products Claude picked, with prices and links.
@@ -44,7 +45,7 @@ Open Reel Recipes in the same browser (on your phone: the Home Assistant app ope
 - share_token: any long random password; the iPhone shortcut sends it so nobody else on your Wi-Fi can post links and use your Claude credit
 - shopping_list: the to-do list to add to (default todo.shopping_list)
 - model: Claude model (default claude-haiku-5-5, cheapest; Sonnet and Opus models work too)
-- stores: which stores to compare prices at (checkers, pnp; woolworths coming later)
+- stores: which stores to compare prices at (checkers, pnp, woolworths)
 - pnp_store_code: advanced; the Pick n Pay store used for prices (default WC21)
 
 ## iPhone shortcut

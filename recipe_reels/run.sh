@@ -5,7 +5,7 @@ export ANTHROPIC_API_KEY="$(option anthropic_api_key)"
 export SHARE_TOKEN="$(option share_token)"
 export SHOPPING_LIST="$(option shopping_list)"
 export CLAUDE_MODEL="$(option model)"
-export STORES="$(jq -c '.stores // ["checkers","pnp"]' /data/options.json)"
+export STORES="$(jq -c '.stores // ["checkers","pnp","woolworths"]' /data/options.json)"
 export PNP_STORE_CODE="$(option pnp_store_code)"
 # Instagram changes often and yt-dlp follows within days, so fetch its latest version at each start (skipped when offline).
 timeout 90 /opt/venv/bin/pip install --quiet --no-cache-dir --upgrade yt-dlp || echo "Couldn't update yt-dlp, using the installed version"
