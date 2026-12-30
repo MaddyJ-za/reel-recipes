@@ -1,6 +1,7 @@
 """Runs the whole app against stand-ins for Instagram, Claude, the stores and Home Assistant.
     pip install -r recipe_reels/requirements.txt pytest && pytest"""
 import asyncio, json, os, sys, tempfile
+from datetime import date, datetime
 from pathlib import Path
 
 os.environ.update(RECIPES_DIR=tempfile.mkdtemp(), SHARE_TOKEN="secret", ANTHROPIC_API_KEY="test", CLAUDE_MODEL="claude-opus-5-6")
@@ -10,7 +11,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-import app, llm, prices
+import app, llm, planner, prices
 
 REEL = "https://www.instagram.com/reel/ABC123/?igsh=xyz"
 RECIPE = {"found": True, "title": "Butter <chicken>", "servings": "4", "method": ["Fry", "Simmer"], "ingredients": [
@@ -24,13 +25,16 @@ def world(monkeypatch):
     for f in app.RECIPES.iterdir():
         f.unlink()
     app.JOBS.clear()
-    w = type("World", (), {"todo": [], "notes": [], "searches": 0, "recipe": RECIPE, "shelf": dict(SHELF), "down": set()})()
+    w = type("World", (), {"todo": [], "notes": [], "searches": 0, "recipe": RECIPE, "shelf": dict(SHELF), "down": set(), "same": [], "sensor": None, "asked": 0})()
 
     def ask(prompt, schema):
         if schema is app.RECIPE_SCHEMA:
             return json.loads(json.dumps(w.recipe))
         if schema is app.SUBS_SCHEMA:
             return {"skip": None, "options": [{"item": "yoghurt", "quantity": "250 ml", "tip": "Stir in off the heat"}]}
+        if schema is planner.GROUP_SCHEMA:
+            return {"groups": [{"numbers": n} for n in w.same]}
+        w.asked += 1
         candidates = json.loads(prompt.split("then products):\n")[1])
         lines = {}
         for store, by_n in candidates.items():
@@ -54,6 +58,10 @@ def world(monkeypatch):
             return {app.SHOPPING_LIST: {"items": [{"summary": t} for t in w.todo]}}
         elif service == "add_item":
             w.todo.append(data["item"])
+        elif service == "remove_item":
+            w.todo.remove(data["item"])
+        elif domain == "notify":
+            w.notes.append((service, data["message"]))
         elif service == "update_item":
             w.todo[w.todo.index(data["item"])] = data["rename"]
         return {}
@@ -61,6 +69,7 @@ def world(monkeypatch):
     monkeypatch.setattr(llm, "ask", ask)
     monkeypatch.setattr(prices, "SEARCHERS", {"checkers": search("checkers"), "pnp": search("pnp")})
     monkeypatch.setattr(app, "ha_service", ha)
+    monkeypatch.setattr(app, "ha_state", lambda entity, state, attributes: setattr(w, "sensor", (state, attributes)))
     monkeypatch.setattr(app, "fetch_caption", lambda url: {"caption": "x", "thumbnail": None, "uploader": "cook"})
     monkeypatch.setattr(app, "fetch_comments", lambda url, who: "")
     monkeypatch.setattr(app, "INGRESS_IP", "127.0.0.1")
@@ -201,3 +210,79 @@ def test_checkers_price_per_kg_becomes_a_pack_price():
     meat = {"discountedPrice": 100, "unitOfMeasure": "KG", "variableWeightOptions": [{"minimumValue": 1000, "maximumValue": 1200}]}
     assert prices.checkers_pack(meat) == {"price": 110, "pack": "about 1.1 kg"}
     assert prices.checkers_pack({"price": 20, "unitOfMeasure": "EA"}) == {"price": 20}
+
+
+@pytest.mark.parametrize("parts, total", [
+    ([("500 g", 1), ("1 kg", 0.5)], "1 kg"), ([("2-3 cloves", 2)], "4-6 cloves"), ([("1½ cups", 1), ("2 tbsp", 1)], "405 ml"),
+    ([("400 g tin", 2)], "2 x 400 g tins"), ([("1 clove", 3)], "3 cloves"), ([("1/3", 1), ("1", 1)], "1⅓"), ([("1 000 g", 1)], "1 kg"),
+    ([("to taste", 2), ("1 tsp", 2)], "2 tsp"), ([("juice of 1", 2)], "juice of 1 (×2)"), ([("500 g", 1), ("2", 1)], "500 g + 2"),
+    ([(None, 2)], None), ([("to taste", 1)], None), ([("1/0", 1)], "1/0")])
+def test_amounts_add_up(parts, total):
+    assert planner.add_up(parts) == total
+
+
+def test_week_plan_to_one_list(world):
+    today = date.today()
+    week = f"/week/{planner.monday(today)}"
+
+    async def steps(c, settle):
+        await share(c, settle)
+        world.recipe = {"found": True, "title": "Curry", "servings": None, "method": [], "ingredients": [
+            {"item": "Chicken thigh", "quantity": "1 kg", "note": None}, {"item": "fresh cream", "quantity": "2 tbsp", "note": None},
+            {"item": "chicken stock", "quantity": "1 cup", "note": None}]}
+        world.shelf["pnp", "chicken thighs"] = 58
+        await share(c, settle, "https://www.instagram.com/reel/CURRY/")
+        world.todo.append("dog food")
+        add = lambda **f: c.post("/plan", data={"do": "add", "date": today.isoformat(), "meal": "dinner", **f})
+        r = await add(slug="butter-chicken")
+        assert r.url.path == week and "Serves 4" in await r.text()
+        assert "Recipe as is" in await (await add(slug="curry", meal="lunch")).text()
+        for bad in ({"slug": "nope"}, {"slug": "../x"}, {"slug": "curry", "meal": "tea"}, {"slug": "curry", "date": "soon"}, {"slug": "curry", "serves": "999"}):
+            assert (await add(**bad)).status == 400
+        meal = planner.read_plan()["meals"][0]
+        await c.post("/plan", data={"do": "save", "id": meal["id"], "date": meal["date"], "meal": "dinner", "serves": "8"})
+        await asyncio.sleep(0.05)  # the sensor is updated after the page is sent
+        assert world.sensor[0] == "Butter <chicken>" and world.sensor[1]["lunch"] == "Curry"
+
+        world.same = [[4, 2], [2, 99], [1]]  # cream and fresh cream; the rest is nonsense that must do no harm
+        html = await (await c.post(f"/weeklist/{today}/make")).text(); await settle()
+        items = {i["item"]: i["quantity"] for i in planner.read_list(str(planner.monday(today)))["items"]}
+        assert items == {"chicken thighs": "2 kg", "cream": "530 ml", "chicken stock": "250 ml"}
+        html = await (await c.get(week)).text()
+        assert "Curry (1 kg) + Butter &lt;chicken&gt; (1 kg)" in html and "#reelrecipes=" in html and "R90.00" in html  # 58 + 32
+        assert "changed after this list" not in html
+
+        await c.post(f"/weeklist/{today}/send"); await settle()
+        assert world.todo == ["dog food", "2 kg chicken thighs", "250 ml chicken stock", "530 ml cream"]
+        world.todo.remove("530 ml cream")  # bought
+        await c.post("/plan", data={"do": "remove", "id": planner.read_plan()["meals"][1]["id"]})
+        assert "changed after this list" in await (await c.get(week)).text()
+        world.same = []
+        await c.post(f"/weeklist/{today}/make"); await settle()
+        await c.post(f"/weeklist/{today}/send"); await settle()
+        assert world.todo == ["dog food", "1 kg chicken thighs", "500 ml cream"]
+        await c.post("/delete/butter-chicken")
+        assert planner.read_plan()["meals"] == [] and (await c.get(week)).status == 200
+        assert (await c.get("/week/nope")).status == 404 and (await c.get("/week")).url.path == week
+        assert {r["slug"] for r in app.load_recipes()} == {"curry"}
+    drive(steps)
+
+
+def test_morning_message_once_a_day(world, monkeypatch):
+    monkeypatch.setattr(app, "MORNING", "07:00")
+    monkeypatch.setattr(app, "PHONE", "mobile_app_x")
+    app.write_recipe("stew", {**RECIPE, "title": "Stew", "url": "x", "ingredients": RECIPE["ingredients"] + [
+        {"item": "beef stock", "quantity": "1 l"}]})
+    today = date.today()
+    planner.change_plan(lambda p: p["meals"].append(planner.new_meal("stew", today.isoformat(), "dinner", 2)))
+    at = lambda h: app.morning_message(datetime(today.year, today.month, today.day, h, 5))
+    at(6); assert world.notes == []
+    at(7); at(8)
+    assert world.notes == ["Dinner tonight: Stew", ("mobile_app_x", "Dinner: Stew\n\nTake out of the freezer if it's in there: 250 g chicken thighs")]
+
+
+def test_a_long_list_is_priced_in_parts(world):
+    items = [{"item": f"thing {n}", "quantity": "1"} for n in range(60)]
+    world.shelf = {("pnp", i["item"]): 10 for i in items}
+    r = prices.compare({"ingredients": items}, ["pnp"])
+    assert world.asked == 3 and r["totals"]["pnp"] == {"total": 600, "missing": 0}

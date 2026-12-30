@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+- New: meal planner. Put saved recipes on breakfast, lunch or dinner for any day, and set how many people each meal feeds.
+- New: one shopping list for the week, with amounts scaled, the same ingredients added together, prices compared and the Sixty60 button.
+- New: a morning message with the day's meals and what to take out of the freezer (morning_message, notify_service).
+- New: sensor.reel_recipes_today, for showing today's meals on a dashboard.
+
 ## 0.5.0
 - New: Swap button that suggests substitutes for an ingredient, with undo.
 - New: Woolworths prices, with no delivery address needed.

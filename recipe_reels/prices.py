@@ -164,10 +164,13 @@ def compare(recipe: dict, stores: list[str], fresh: bool = False, **opts) -> dic
                         {"id": pid, "name": p["name"], "price": p["price"], "in_stock": p["in_stock"],
                          **({"pack": p["pack"]} if p.get("pack") else {})})
     chosen = {}
-    if by_id:
+    for first in range(1, len(ingredients) + 1, 25):  # a week's list is too long for one answer
+        some = {s: {n: c for n, c in by_n.items() if first <= n < first + 25} for s, by_n in candidates.items()}
+        if not any(some.values()):
+            continue
         answer = llm.ask(MATCH_PROMPT.format(
-            ingredients="\n".join(f"{n}. {amount(i)}" for n, i in enumerate(ingredients, 1)),
-            candidates=json.dumps(candidates, ensure_ascii=False)), MATCH_SCHEMA)
+            ingredients="\n".join(f"{n}. {amount(i)}" for n, i in list(enumerate(ingredients, 1))[first - 1:first + 24]),
+            candidates=json.dumps(some, ensure_ascii=False)), MATCH_SCHEMA)
         for line in answer["lines"]:
             for pk in line["picks"]:
                 s, n, p = by_id.get(pk["product"], (None, None, None))

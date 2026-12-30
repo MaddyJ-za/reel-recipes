@@ -24,6 +24,30 @@ ingredients, so a half-empty basket never wins. Prices are what each site shows 
 differ. Woolworths has three regional price lists that differ by a few rand on some items, and the app uses the one its site
 shows by default. It doesn't check Woolworths stock.
 
+## Meal planner
+Open **Meal planner** at the top of the recipes page. Press **+** on a meal to choose a recipe, or drag one there on a
+computer. "Plan this meal" on a recipe page does the same. Press the servings under a planned meal to change how many it
+feeds, move it to another day, or remove it. If the reel didn't say how many it serves, you choose how many times to make it.
+
+**Make the shopping list** combines every meal from today to Sunday into one list: amounts are scaled, the same ingredient
+in different recipes is added together (Claude decides which names mean the same product, the app does the sums), and
+prices are compared for the whole list. Each item shows which recipes it's for. If the plan changes, the page says so and
+offers to update the list.
+
+**Add to shopping list** sends the combined list to Home Assistant. It takes the place of the separate lines the same
+recipes put there when you saved them, and doesn't add again what you've already ticked off from this week's list.
+If a tick was for a smaller amount than you now need, the full new amount is added.
+
+**Morning message:** at the time in morning_message, you get the day's meals and any meat or fish to take out of the
+freezer, including for tomorrow's breakfast and lunch. To get it on your phone too, fill in notify_service.
+
+**Dashboard card:** add a Markdown card with:
+
+```
+**Dinner:** {{ states('sensor.reel_recipes_today') }}
+{% if state_attr('sensor.reel_recipes_today', 'lunch') %}**Lunch:** {{ state_attr('sensor.reel_recipes_today', 'lunch') }}{% endif %}
+```
+
 ## Sixty60 list and one-click cart
 Each recipe page shows a Sixty60 list: the Checkers products Claude picked, with prices and links.
 **Add all to my Sixty60 cart** opens Sixty60 in your own browser, where you're logged in, and the Reel Recipes browser
@@ -47,6 +71,8 @@ Open Reel Recipes in the same browser (on your phone: the Home Assistant app ope
 - model: Claude model (default claude-haiku-5-5, cheapest; Sonnet and Opus models work too)
 - stores: which stores to compare prices at (checkers, pnp, woolworths)
 - pnp_store_code: advanced; the Pick n Pay store used for prices (default WC21)
+- morning_message: when to send the day's meals, such as 07:00; leave empty for none
+- notify_service: the phone to send it to, such as notify.mobile_app_my_iphone (listed under Developer tools → Actions)
 
 ## iPhone shortcut
 1. Shortcuts app → + → name it "Add to Recipes".
