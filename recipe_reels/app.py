@@ -5,7 +5,7 @@ from pathlib import Path
 import requests, yt_dlp
 from aiohttp import web
 
-import llm, prices
+import llm, phone, prices
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("recipe_reels")
@@ -351,7 +351,7 @@ def button(action: str, label: str, cls: str = "") -> str:
 def job_messages(keys) -> tuple[str, bool]:
     """Messages for running and recently finished jobs, and whether the page should keep refreshing."""
     out, running = "", False
-    for k in keys:
+    for k in [] if phone.saving_copy.get() else keys:
         j = JOBS.get(k)
         if not j or (j["state"] != "running" and time.time() - j["at"] > (600 if j["state"] == "failed" else 60)):
             continue
@@ -485,11 +485,11 @@ async def handle(request: web.Request):
 
 
 @web.middleware
-async def only_home_assistant(request: web.Request, handler):
-    """The port is open on the network for the phone shortcut only. Every page goes through Home Assistant's login."""
-    if request.path != "/reel" and request.remote != INGRESS_IP:
-        return web.Response(status=403, text="Open Reel Recipes from the Home Assistant sidebar.")
-    return await handler(request)
+async def need_login(request: web.Request, handler):
+    """Pages need Home Assistant's login or, opened directly on the port, the phone app's. The shortcut has its own token."""
+    if request.path == "/reel" or request.remote == INGRESS_IP:
+        return await handler(request)
+    return await phone.outside(request, handler)
 
 
 async def ui_add(request: web.Request):
@@ -557,7 +557,8 @@ async def ui_thumb(request: web.Request):
 
 
 def make_app() -> web.Application:
-    app = web.Application(middlewares=[only_home_assistant])
+    app = web.Application(middlewares=[need_login])
+    app.add_routes(phone.routes(page, RECIPES, lambda: [r["slug"] for r in load_recipes()]))
     app.add_routes([
         web.post("/reel", handle), web.get("/", ui_home), web.post("/add", ui_add),
         web.get("/recipe/{slug}", ui_recipe), web.get("/thumb/{slug}", ui_thumb),

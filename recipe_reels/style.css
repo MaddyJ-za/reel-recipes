@@ -19,3 +19,5 @@ table{border-collapse:collapse;width:100%;font-size:15px}th,td{padding:10px 8px;
 li label{display:flex;gap:10px;align-items:center;min-height:36px}input[type=checkbox]{width:22px;height:22px;flex:none;accent-color:var(--hot)}li:has(:checked) label{opacity:.5;text-decoration:line-through}
 @media(max-width:480px){table{font-size:14px}th,td{padding:10px 4px}td small{font-size:12px}.total td{font-size:15px}}
 ol{padding-left:24px}ol li{margin:8px 0;padding-left:4px}
+header{padding-top:calc(18px + env(safe-area-inset-top))}main{padding-bottom:calc(48px + env(safe-area-inset-bottom))}
+.login{display:grid;gap:8px;max-width:360px;margin-bottom:16px}.login input:not([hidden]){padding:10px 14px;font:inherit;color:inherit;background:var(--bg);border:2px solid var(--line);border-radius:12px;min-height:48px}

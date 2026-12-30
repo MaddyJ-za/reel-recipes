@@ -1,5 +1,5 @@
 name: Reel Recipes
-version: "0.5.0"
+version: "0.6.0"
 slug: recipe_reels
 description: Turn Instagram recipe reels into a saved recipe, a shopping list and a price comparison
 arch:
@@ -16,10 +16,11 @@ map:
 ports:
   8099/tcp: 8099
 ports_description:
-  8099/tcp: Endpoint the iPhone shortcut posts reel links to
+  8099/tcp: The phone app and the iPhone shortcut
 options:
   anthropic_api_key: ""
   share_token: ""
+  phone_password: ""
   shopping_list: todo.shopping_list
   model: claude-haiku-5-5
   stores:
@@ -30,6 +31,7 @@ options:
 schema:
   anthropic_api_key: password
   share_token: password
+  phone_password: password?
   shopping_list: str
   model: str
   stores:
