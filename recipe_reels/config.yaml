@@ -1,7 +1,7 @@
 name: Reel Recipes
-version: "0.4.1"
+version: "0.5.0"
 slug: recipe_reels
-description: Turn Instagram recipe reels into a saved recipe and a shopping list
+description: Turn Instagram recipe reels into a saved recipe, a shopping list and a price comparison
 arch:
   - aarch64
   - amd64
@@ -22,18 +22,15 @@ options:
   share_token: ""
   shopping_list: todo.shopping_list
   model: claude-haiku-5-5
-  delivery_area: ""
   stores:
     - checkers
     - pnp
-    - woolworths
   pnp_store_code: WC21
 schema:
   anthropic_api_key: password
   share_token: password
   shopping_list: str
   model: str
-  delivery_area: str?
   stores:
     - list(checkers|pnp|woolworths)
   pnp_store_code: str?

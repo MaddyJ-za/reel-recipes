@@ -1,9 +1,12 @@
 #!/usr/bin/with-contenv sh
 set -e
-export ANTHROPIC_API_KEY="$(jq -r .anthropic_api_key /data/options.json)"
-export SHARE_TOKEN="$(jq -r .share_token /data/options.json)"
-export SHOPPING_LIST="$(jq -r .shopping_list /data/options.json)"
-export CLAUDE_MODEL="$(jq -r .model /data/options.json)"
-export STORES="$(jq -c .stores /data/options.json)"
-export PNP_STORE_CODE="$(jq -r '.pnp_store_code // "WC21"' /data/options.json)"
+option() { jq -r ".$1 // \"\"" /data/options.json; }
+export ANTHROPIC_API_KEY="$(option anthropic_api_key)"
+export SHARE_TOKEN="$(option share_token)"
+export SHOPPING_LIST="$(option shopping_list)"
+export CLAUDE_MODEL="$(option model)"
+export STORES="$(jq -c '.stores // ["checkers","pnp"]' /data/options.json)"
+export PNP_STORE_CODE="$(option pnp_store_code)"
+# Instagram changes often and yt-dlp follows within days, so fetch its latest version at each start (skipped when offline).
+timeout 90 /opt/venv/bin/pip install --quiet --no-cache-dir --upgrade yt-dlp || echo "Couldn't update yt-dlp, using the installed version"
 exec /opt/venv/bin/python /app.py

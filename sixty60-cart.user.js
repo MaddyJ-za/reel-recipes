@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Reel Recipes → Sixty60 cart
 // @namespace    https://github.com/MaddyJ-za/reel-recipes
-// @version      1.1.0
+// @version      1.2.0
 // @description  One-click: adds a Reel Recipes ingredient list to your Checkers Sixty60 cart, in your own logged-in browser.
 // @match        https://www.checkers.co.za/*
 // @run-at       document-idle
@@ -49,6 +49,15 @@
   };
   const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
+  // The same product under a slightly different name still counts; a merely related one does not.
+  const similar = (a, b) => {
+    const x = new Set(norm(a).split(" ")), y = new Set(norm(b).split(" "));
+    const sizes = (s) => [...s].filter((w) => /\d/.test(w)).sort().join(" ");
+    if (sizes(x) !== sizes(y)) return false;  // 1L is not 2L
+    const shared = [...x].filter((w) => y.has(w)).length;
+    return shared / Math.max(x.size, y.size) >= 0.75;
+  };
+
   const askFirst = () => new Promise((resolve) => {
     say(`Add these ${items.length} item${items.length > 1 ? "s" : ""} to your Sixty60 cart?<br>• ` +
         items.map((it) => esc((it.q > 1 ? it.q + " × " : "") + it.n)).join("<br>• ") +
@@ -85,7 +94,8 @@
             filterOptions: { dealsOnly: false, serviceOptions: [], facetOptions: [] } } } });
         const products = (res.products || []).filter((p) => !p.outOfStock);
         const want = norm(it.n);
-        const p = products.find((p) => norm(p.displayName || p.name) === want) || products[0];
+        const p = products.find((p) => norm(p.displayName || p.name) === want) ||
+          products.find((p) => similar(p.displayName || p.name, it.n));
         if (!p) { missing.push(it.n); continue; }
         const qty = Math.max(1, parseInt(it.q || 1, 10));
         picks.push({ productId: p.id, quantity: qty, line: { id: "", status: "available", price: p.priceWithoutDecimal || Math.round((p.price || 0) * 100),
