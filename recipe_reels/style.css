@@ -32,3 +32,5 @@ dialog h2{margin:0 0 12px}dialog label{display:flex;justify-content:space-betwee
 .choices{display:grid;gap:8px;margin-bottom:12px}.choice{display:flex;gap:12px;align-items:center;text-align:left;padding:8px}.choice[hidden]{display:none}.choice .pic{flex:none}.choice .pic,.meal .pic{background:var(--line)}
 @media(hover:none){.tray{display:none}}
 @media(max-width:600px){.past .slot:not(:has(.meal)){display:none}.slots{grid-template-columns:1fr;gap:6px}.slot{display:grid;grid-template-columns:76px 1fr auto;gap:8px;align-items:center}.slot h3{margin:0}.slot .meal{grid-column:2;margin:0}.slot>button{grid-column:3;grid-row:1}}
+header{padding-top:calc(18px + env(safe-area-inset-top))}main{padding-bottom:calc(48px + env(safe-area-inset-bottom))}
+.login{display:grid;gap:8px;max-width:360px;margin-bottom:16px}.login input:not([hidden]){padding:10px 14px;font:inherit;color:inherit;background:var(--bg);border:2px solid var(--line);border-radius:12px;min-height:48px}

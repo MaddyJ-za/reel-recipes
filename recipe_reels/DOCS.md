@@ -64,9 +64,42 @@ One-time setup of the browser script:
 
 Open Reel Recipes in the same browser (on your phone: the Home Assistant app opens links in Safari).
 
+## Phone app
+Reel Recipes can sit on your iPhone's Home Screen with its own icon, full screen, and keep a copy of every recipe for when
+there's no signal. Offline you can read recipes, prices and tick off the Sixty60 list; changes need a connection.
+
+1. On the app's Configuration tab set **phone_password** to a long password you don't use elsewhere, then restart the app.
+   Without it, the phone app stays off.
+2. Give it a secure address. iPhones only allow offline copies and the Paste button over https. **Tailscale** does this for
+   free and privately: only devices signed in to your own Tailscale account can reach it, at home or away.
+   1. Install the Tailscale app in Home Assistant and sign in from its web UI. Install Tailscale on the iPhone with the same account.
+   2. In the Tailscale admin console, on **DNS**, turn on MagicDNS and HTTPS certificates. On **Access controls**, create the
+      tag `tag:homeassistant` with yourself as owner. On **Services**, define a service called `reel-recipes` on port `tcp:443`.
+   3. In the Tailscale app's configuration in Home Assistant, set the following and restart it. Use your own Home Assistant IP address.
+      ```yaml
+      advertise_tags:
+        - tag:homeassistant
+      services:
+        - name: svc:reel-recipes
+          target: http://<your Home Assistant IP>:8099
+          protocol: https
+          port: 443
+      ```
+   4. Back on the Services page, approve Home Assistant as a host for the service.
+3. On the iPhone, open `https://reel-recipes.<your tailnet name>.ts.net` in Safari, tap Share, then **Add to Home Screen**. Open it
+   from the Home Screen and log in once. It stays logged in for a year, or until you change the password.
+
+On home Wi-Fi, `http://<your Home Assistant IP>:8099` works without Tailscale, but keeps no offline copies and sends the
+password unencrypted over your network.
+Don't forward port 8099 on your router.
+
+Apple doesn't let Home Screen web apps appear in the Share menu, so sharing a reel still uses the shortcut below. Or copy the
+reel's link and tap **Paste** in the app.
+
 ## Options
 - anthropic_api_key: your key from console.anthropic.com
 - share_token: any long random password; the iPhone shortcut sends it so nobody else on your Wi-Fi can post links and use your Claude credit
+- phone_password: turns on the phone app and is the password it asks for; leave empty to keep it off
 - shopping_list: the to-do list to add to (default todo.shopping_list)
 - model: Claude model (default claude-haiku-5-5, cheapest; Sonnet and Opus models work too)
 - stores: which stores to compare prices at (checkers, pnp, woolworths)
@@ -83,7 +116,8 @@ Open Reel Recipes in the same browser (on your phone: the Home Assistant app ope
    - Headers: X-Token = your share_token
    - Request Body: JSON, key `url` = Shortcut Input
 4. Add action "Show Notification" with "Recipe on its way".
-In Instagram: Share → More → Add to Recipes. Works on home Wi-Fi.
+In Instagram: Share → More → Add to Recipes. Works on home Wi-Fi. To use it anywhere, set up Tailscale as in
+"Phone app" and change the URL to https://reel-recipes.<your tailnet name>.ts.net/reel.
 
 ## If Instagram blocks it
 Export Instagram cookies from your browser (a "Get cookies.txt" extension) and save them as

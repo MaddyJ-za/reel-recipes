@@ -6,6 +6,10 @@
 - New: a morning message with the day's meals and what to take out of the freezer (morning_message, notify_service).
 - New: sensor.reel_recipes_today, for showing today's meals on a dashboard.
 
+## 0.6.0
+- New: install Reel Recipes on your phone's Home Screen, with its own login and offline copies of your recipes. Off until you
+  set phone_password; see "Phone app" on the Documentation tab.
+
 ## 0.5.0
 - New: Swap button that suggests substitutes for an ingredient, with undo.
 - New: Woolworths prices, with no delivery address needed.

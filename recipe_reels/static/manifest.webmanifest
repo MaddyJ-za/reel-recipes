@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Reel Recipes",
+  "short_name": "Reel Recipes",
+  "description": "Instagram recipe reels as saved recipes, shopping lists and price comparisons",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ff7a1a",
+  "theme_color": "#ff7a1a",
+  "icons": [
+    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}

@@ -4,14 +4,14 @@ import asyncio, json, os, sys, tempfile
 from datetime import date, datetime
 from pathlib import Path
 
-os.environ.update(RECIPES_DIR=tempfile.mkdtemp(), SHARE_TOKEN="secret", ANTHROPIC_API_KEY="test", CLAUDE_MODEL="claude-opus-5-6")
+os.environ.update(RECIPES_DIR=tempfile.mkdtemp(), DATA_DIR=tempfile.mkdtemp(), SHARE_TOKEN="secret", ANTHROPIC_API_KEY="test", CLAUDE_MODEL="claude-opus-5-6")
 sys.path.insert(0, str(Path(__file__).parent.parent / "recipe_reels"))
 
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-import app, llm, planner, prices
+import app, llm, phone, planner, prices
 
 REEL = "https://www.instagram.com/reel/ABC123/?igsh=xyz"
 RECIPE = {"found": True, "title": "Butter <chicken>", "servings": "4", "method": ["Fry", "Simmer"], "ingredients": [
@@ -150,6 +150,55 @@ def test_only_the_shortcut_is_open_to_the_network(world, monkeypatch):
         assert (await c.post("/reel", json={"url": REEL})).status == 401
         for bad in ({"data": b"nope"}, {"json": []}, {"json": {"url": 5}}, {"json": {"url": "https://evil.test"}}):
             assert (await c.post("/reel", headers={"X-Token": "secret"}, **bad)).status == 400
+    drive(steps)
+
+
+def test_phone_app_login_and_saved_copies(world, monkeypatch):
+    monkeypatch.setattr(app, "INGRESS_IP", "172.30.32.2")
+    monkeypatch.setattr(phone, "PASSWORD", "open sesame")
+    phone._failed.clear()
+
+    async def steps(c, settle):
+        await share(c, settle)
+        # signed out: only the login page and the app's own files
+        assert (await c.get("/recipe/butter-chicken")).url.path == "/login"
+        assert (await c.post("/delete/butter-chicken")).url.path == "/login" and app.load_recipes()
+        assert (await c.get("/offline.json")).status == 401
+        for path, kind in phone.FILES.items():
+            r = await c.get(path)
+            assert r.status == 200 and r.content_type == kind
+        for forged in ("9999999999.", "9999999999.abc", "x", "\u00b2.a"):
+            assert (await c.get("/", headers={"Cookie": f"session={forged}"})).url.path == "/login"
+        assert (await c.post("/login", data={"password": "nope"})).status == 401
+        # signed in
+        r = await c.post("/login", data={"password": "open sesame"}, headers={"X-Forwarded-Proto": "https"}, allow_redirects=False)
+        cookie = r.headers["Set-Cookie"]
+        assert r.status == 303 and all(x in cookie for x in ("HttpOnly", "Secure", "SameSite=Lax"))
+        me = {"Cookie": cookie.split(";")[0]}
+        html = await (await c.get("/recipe/butter-chicken", headers=me)).text()
+        assert "manifest.webmanifest" in html and "viewport-fit=cover" in html
+        # saved copies: no progress messages, and a new version when the recipe changes
+        app.JOBS["prices butter-chicken"] = {"state": "running", "text": "Checking", "slug": None, "at": 0}
+        assert "Checking" in await (await c.get("/recipe/butter-chicken", headers=me)).text()
+        copy = await (await c.get("/recipe/butter-chicken", headers={**me, "X-Offline-Copy": "1"})).text()
+        assert "Checking" not in copy and "refresh()</script>" not in copy
+        app.JOBS.clear()
+        before = await (await c.get("/offline.json", headers=me)).json()
+        week = f"/week/{planner.monday(date.today())}"
+        assert {"/", "/recipe/butter-chicken", week} < set(before) and len(before) == 4  # with next week
+        assert f'href="{week[1:]}"' in await (await c.get("/", headers=me)).text()  # a redirect couldn't be saved
+        await c.post("/plan", headers=me, data={"do": "add", "slug": "butter-chicken", "date": date.today().isoformat(), "meal": "dinner"})
+        planned = await (await c.get("/offline.json", headers=me)).json()
+        assert planned[week] != before[week] and planned["/recipe/butter-chicken"] == before["/recipe/butter-chicken"]
+        app.write_recipe("butter-chicken", app.read_recipe("butter-chicken"))
+        after = await (await c.get("/offline.json", headers=me)).json()
+        assert all(before[p] != after[p] for p in before)
+        # a new password signs everyone out, and guessing is stopped
+        monkeypatch.setattr(phone, "PASSWORD", "changed")
+        assert (await c.get("/", headers=me)).url.path == "/login"
+        for _ in range(phone.MAX_TRIES):
+            await c.post("/login", data={"password": "nope"})
+        assert (await c.post("/login", data={"password": "changed"})).status == 429
     drive(steps)
 
 

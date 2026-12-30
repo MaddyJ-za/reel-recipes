@@ -3,6 +3,7 @@ set -e
 option() { jq -r ".$1 // \"\"" /data/options.json; }
 export ANTHROPIC_API_KEY="$(option anthropic_api_key)"
 export SHARE_TOKEN="$(option share_token)"
+export PHONE_PASSWORD="$(option phone_password)"
 export SHOPPING_LIST="$(option shopping_list)"
 export CLAUDE_MODEL="$(option model)"
 export STORES="$(jq -c '.stores // ["checkers","pnp","woolworths"]' /data/options.json)"
